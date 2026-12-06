@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: "If you use Cloakly, please cite it as below."
+title: "Cloakly: local pseudonymisation of personal data before it reaches an AI assistant"
+abstract: "Chrome extension (Manifest V3) that detects and pseudonymises confidential data before it is sent to ChatGPT, Claude, Gemini or Le Chat, with deterministic rules and two small AI models running in the browser."
+type: software
+authors:
+  - family-names: "Ngoda Lontsi"
+    given-names: "Ael Boece"
+    alias: "Ngoda-Boece"
+    website: "https://ngoda-boece.pages.dev/en/"
+repository-code: "https://github.com/Ngoda-Boece/cloakly"
+license: Apache-2.0
+version: "1.1.0"
+date-released: "2026-12-06"
+keywords: [privacy, pseudonymization, chrome-extension, pii-detection, llm, transformers-js]

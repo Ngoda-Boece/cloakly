@@ -1,227 +1,123 @@
-# Cloakly
+<p align="right"><sub><a href="./README.fr.md">Lire en français</a></sub></p>
 
-Extension Chrome (Manifest V3) qui repère et pseudonymise vos données confidentielles **avant** leur
-envoi à un assistant IA (ChatGPT, Claude, Gemini, Le Chat). Tout se passe dans votre navigateur :
-des règles déterministes, plus deux petits modèles d'IA qui tournent en local.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/banner-dark.svg">
+  <img src="./docs/assets/banner-light.svg" alt="Cloakly: a Chrome extension that pseudonymises your personal data before it reaches ChatGPT, Claude, Gemini or Le Chat. Everything runs in your browser." width="100%">
+</picture>
 
-> Anciennement « Shield AI ».
+<p align="center">
+  <a href="https://github.com/Ngoda-Boece/cloakly/actions/workflows/ci.yml"><img src="https://github.com/Ngoda-Boece/cloakly/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/Chrome-Manifest_V3-4285f4" alt="Chrome Manifest V3">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0"></a>
+</p>
 
-## Ce que fait Cloakly
+**Cloakly is a Chrome extension that finds and pseudonymises your confidential data before you send it to an AI assistant** (ChatGPT, Claude, Gemini, Le Chat). Names, e-mails, IBANs, card numbers, social security numbers, API keys, passwords and your own confidential terms become markers like `[PERSON_1]`. Everything happens in your browser: deterministic rules, plus two small AI models that run locally. Your messages never leave the tab.
 
-1. Sur un site pris en charge, Cloakly intercepte l'envoi (touche Entrée, bouton d'envoi, soumission de formulaire).
-2. Le message est analysé localement en trois couches :
-   - **Règles contextuelles** : e-mails, téléphones, adresses postales, dates de naissance, noms de personnes
-     (civilité, « je m'appelle », lien de parenté, champ « Nom : », signature, prénom + nom), IBAN, cartes,
-     n° de sécurité sociale, passeport, n° client ou de dossier, IP publiques, URL internes, clés d'API, jetons,
-     clés privées, mots de passe, vos termes confidentiels. Chaque candidat reçoit une **décision**
-     (masquer / conserver), un **score de confiance** et un **motif** (voir « Moteur de décision »).
-   - **IA · NER** (optionnel, ~135 Mo) : personnes, organisations, lieux. Environ 0,1 s par message sur processeur.
-   - **IA · contexte** (optionnel, ~760 Mo) : un mini-LLM lit les messages longs et cite les passages confidentiels par leur sens (rachat non annoncé, salaire, santé, chiffres non publiés…).
-3. Si rien n'est à masquer, le message part normalement. Sinon, une fenêtre montre chaque donnée (avec sa source :
-   règle, déjà masqué, NER ou contexte), son marqueur (`[PERSONNE_1]`, `[EMAIL_1]`…), la demande reconnue, le verdict
-   de l'IA et le message exact qui sera envoyé. Les éléments **conservés car utiles** (n° de commande, IP privée…)
-   y figurent décochés, avec leur motif : on peut choisir de les masquer. Un avertissement apparaît si la sélection
-   masquerait un paramètre ou la consigne de la demande.
-4. Après confirmation, une **validation indépendante** relit le résultat (voir plus bas), la zone de saisie est
-   réécrite, **relue et revérifiée**, puis le message est envoyé. « Message protégé » ne s'affiche que si ces
-   vérifications ont réussi.
-5. Un bouton « Cloakly · N alias » en bas à gauche affiche la table de correspondance de l'onglet et
-   **restaure les vraies valeurs** dans une réponse de l'IA collée dans le panneau.
+<img src="docs/assets/demo.gif" alt="Cloakly demo on a local simulated chat: the user types a message with a name, an e-mail, an IBAN and a confidential project name, presses Enter; Cloakly shows the 4 detected items and the rewritten message, then sends it with markers [PERSONNE_1], [EMAIL_1], [IBAN_1], [TERME_CONFIDENTIEL_1]." width="100%">
 
-Une même valeur reçoit toujours le même alias pendant la session du navigateur (pseudonymisation cohérente,
-y compris après rechargement de la page). Une valeur déjà masquée l'est aussi dans les messages suivants, même sans
-indice (« Martin » après « Jeanne Martin »). Les alias sont effacés à la fermeture du navigateur, ou à la demande
-(« Effacer les correspondances » dans le panneau).
+<sub>Recorded on the local demo chat (`npm run dev`, then `/demo/`), rules only. The interface is in French.</sub>
 
-### Mode strict (activé par défaut)
+## How it protects you
 
-- Si l'analyse échoue, si la zone de saisie est introuvable ou si le remplacement ne peut pas être vérifié, l'envoi est bloqué.
-- Les données au **format vérifié** avec une confiance forte (e-mail, téléphone, IBAN, carte, NIR, passeport, adresse,
-  IP publique, terme confidentiel) ne peuvent pas être décochées. Les noms repérés par les règles et les détections
-  de l'**IA** peuvent l'être, car un indice ou un modèle peut se tromper (ex. « Napoléon »).
-- Les **secrets** (clés, jetons, mots de passe) ne sont jamais décochables, même hors mode strict, et sont analysés
-  même si leur catégorie est décochée.
-- Si l'IA est indisponible, l'utilisateur peut relancer l'analyse avec les règles seules, mais jamais envoyer sans analyse.
+1. On a supported site, Cloakly intercepts the send (Enter key, send button, form submit).
+2. It analyses the message locally, in three layers:
+   - **Contextual rules**: e-mails, phones, postal addresses, birth dates, people's names (title, "my name is", family links, "Name:" fields, signatures), IBANs, cards, social security and passport numbers, customer or case numbers, public IPs, internal URLs, API keys, tokens, private keys, passwords, your confidential terms. Each candidate gets a **decision** (mask / keep), a **confidence score** and a **reason**.
+   - **AI · NER** (optional, about 135 MB): people, organisations, places. About 0.1 s per message on CPU.
+   - **AI · context** (optional, about 760 MB): a small LLM reads long messages and quotes the confidential passages by meaning (an unannounced acquisition, a salary, health, unpublished figures…).
+3. If nothing needs masking, the message goes as is. Otherwise a review shows each item, its source, its marker, the task it recognised and the exact message that will be sent.
+4. After confirmation, an **independent validation** rereads the result; the input box is rewritten, reread and checked again, then the message is sent. "Message protected" only appears if those checks passed.
+5. A "Cloakly · N aliases" button shows the tab's mapping table and **restores the real values** in an AI answer you paste into it.
 
-Hors mode strict, « Envoyer sans protéger » est proposé, avec un avertissement explicite.
+**Strict mode is on by default.** If analysis fails, if the input box cannot be found, or if the replacement cannot be verified, sending is blocked. Secrets (keys, tokens, passwords) can never be unticked, even outside strict mode.
 
-## Moteur de décision
+## Measured, including where it fails
 
-Principe : **minimiser les données personnelles exposées, pas les informations utiles à la tâche.**
+`npm run eval:privacy` measures protection and task preservation on annotated synthetic messages. Rules only, balanced level:
 
-| Catégorie                       | Exemples                                                                                      | Traitement par défaut (niveau « équilibré »)                      |
-| -------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Identifiants directs             | nom, e-mail, téléphone, adresse, NIR, passeport, IBAN, carte, n° client/dossier            | masqués                                                               |
-| Données à risque élevé       | secrets, données d'un enfant, identifiants dans un contexte de santé                        | masqués ; un secret n'est jamais transmis                             |
-| Informations utiles à la tâche | montants, dates, heures, durées, compétences, codes d'erreur, versions, modèles d'appareil | conservées                                                            |
-| Identifiants métier             | n° de commande, ticket, facture, suivi de colis, IP privée                                  | conservés et listés dans la revue (masqués en niveau « maximal ») |
+| | Reference set (83 messages) | **Held-out set (26 messages)** |
+|---|---:|---:|
+| Recall | 100 % | **100 %** |
+| Precision | 100 % | **95.5 %** |
+| Annotated data sent to the AI | 0 | **0** (secrets: 0) |
+| Messages without personal data that got modified | 0 % | **12.5 %** |
+| User intent kept | 100 % | 100 % |
+| Useful parameters kept | 100 % | 97.6 % |
+| Median latency | 2.2 ms | 1.5 ms |
 
-- **Le contexte décide** (`src/engine/context.ts`) : `0612345678` est un téléphone après « appelle-moi au » et une
-  référence après « commande n° » ; une suite de 13 chiffres n'est un NIR qu'avec un libellé ou une clé valide ;
-  un numéro n'est une carte que s'il passe Luhn **et** commence par le préfixe d'un réseau (Visa, Mastercard…).
-- **Validation structurelle** : clé IBAN (mod 97), clé NIR, Luhn, plages IP, préfixes de cartes et de clés d'API.
-- **Contexte sensible** (santé, enfants, justice…) : les identifiants sont retirés, l'information utile à la demande
-  (symptômes, posologie) est conservée.
-- **Préservation de la tâche** (`src/engine/task.ts`) : verbe d'action, type de demande et paramètres sont repérés.
-  Un extrait signalé par l'IA de contexte ne peut pas avaler un montant dans une demande de calcul.
-- **Généralisation** plutôt que suppression quand c'est possible : dans une adresse, seule la voie est masquée,
-  le code postal et la ville restent.
-- **Marqueurs** typés, en français, qui ne révèlent rien de la valeur : `[PERSONNE_1]`, `[TELEPHONE_1]`,
-  `[ADRESSE_1]`, `[IDENTIFIANT_ADMINISTRATIF_1]`, `[IDENTIFIANT_DOSSIER_1]`, `[REFERENCE_1]`, `[SECRET_1]`,
-  `[INFORMATION_SENSIBLE_1]`… Une civilité reste hors du marqueur (« Mme [PERSONNE_1] ») pour garder l'accord. Un
-  marqueur déjà présent dans le texte n'est jamais réattribué. « Dupont » seul reçoit le marqueur de « Jeanne Dupont »
-  sauf ambiguïté.
+The reference set was used to tune the engine, so its 100 % is optimistic. The **held-out set** was written after tuning and is never used to adjust the engine; it is the fairer number. Both sets were written by the engine's author: they do not prove safety on real messages. The objectives (zero leak, zero secret sent, intent kept) are enforced by `npm test`.
 
-### Validation indépendante avant envoi
+### Why these AI models
 
-`validateTransformation` (`src/engine/protect.ts`) relance ses propres contrôles sur le texte produit :
+`npm run eval:ai` runs candidate models on typical French messages with Cloakly's prompt and parser:
 
-| Contrôle                                                                                                           | Effet                                                                             |
-| ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Aucun secret (contrôle inconditionnel)                                                                             | bloquant                                                                          |
-| Aucune donnée à protéger restante, aucune valeur masquée encore présente (y compris à côté de son marqueur) | bloquant, après une seconde passe qui ne fait qu'**ajouter** des masquages |
-| Texte identique à l'original hors des passages remplacés (espaces, accents, ponctuation)                          | bloquant                                                                          |
-| Un marqueur = une seule valeur ; pas de collision avec un marqueur déjà présent                                  | bloquant                                                                          |
-| Consigne, paramètres utiles, message réduit à des marqueurs                                                      | avertissement dans la revue                                                       |
+| Message | Qwen2.5-0.5B | Qwen3-0.6B | LFM2-700M | **Gemma-3-1B (chosen)** |
+|---|---|---|---|---|
+| Unannounced acquisition | missed | whole sentences | missed | the deal and its date |
+| Salary + sick leave | partial | ✓ | missed | ✓ |
+| TCP/UDP question | false positive | ✓ | answers the question | ✓ |
+| Poem about Paris | false positive | ✓ | false positive | ✓ |
+| Unpublished revenue + closure | missed | ✓ | partial | ✓ (precise) |
+| Napoleon at Waterloo | false positive | ✓ | false positive | ✓ |
 
-Les messages d'erreur ne citent jamais la donnée. Les valeurs d'origine ne sont jamais restaurées pour faire
-passer la validation.
+Guards against LLM mistakes: an excerpt that is not in the message **word for word** is rejected (small models make things up); an excerpt that covers almost the whole message is rejected; a "risky" verdict without a verifiable excerpt never interrupts the user; AI excerpts never swallow a more reliable rule detection.
 
-### Mesures
-
-`npm run eval:privacy` mesure, sur un jeu synthétique annoté (`src/engine/eval/`), la précision, le rappel, les faux
-positifs et négatifs, la conservation de l'intention et des paramètres, les messages rendus incompréhensibles, la
-latence et les fuites, par groupe de risque et par catégorie. `-- --set holdout` utilise un jeu de contrôle rédigé
-après la mise au point et jamais utilisé pour régler le moteur ; `-- --engine <dossier>` compare une autre version.
-Les objectifs (zéro fuite, zéro secret transmis, intention conservée) sont vérifiés par `npm test`.
-
-Résultats (règles seules, niveau équilibré, v1.1 contre v1.0) :
-
-|                                               | Référence v1.0 | Référence v1.1 | Contrôle v1.0 | Contrôle v1.1 |
-| --------------------------------------------- | ---------------- | ---------------- | -------------- | -------------- |
-| Messages                                      | 71               | 71               | 26             | 26             |
-| Rappel                                        | 40,0 %           | 100 %            | 30,0 %         | 100 %          |
-| Précision                                    | 86,7 %           | 100 %            | 100 %          | 95,5 %         |
-| Données annotées transmises                 | 39               | 0                | 14             | 0              |
-| dont secrets                                  | 4                | 0                | 1              | 0              |
-| Messages sans donnée modifiés               | 16,7 %           | 0 %              | 0 %            | 12,5 %         |
-| Intention conservée                          | 100 %            | 100 %            | 100 %          | 100 %          |
-| Paramètres utiles conservés                 | 96,3 %           | 100 %            | 100 %          | 97,6 %         |
-| Latence médiane / p95 (Node, machine de dev) | 0,02 / 0,09 ms   | 1,7 / 7,3 ms     | 0,02 / 0,20 ms | 1,6 / 5,8 ms   |
-
-Ces chiffres valent pour ces jeux synthétiques, rédigés par l'auteur du moteur : le jeu de référence a servi à la mise
-au point, le score de 100 % y est donc optimiste. Ils ne prouvent pas la sécurité sur des messages réels.
-
-### Limites connues et risques résiduels
-
-- **Le site voit ce que vous tapez.** Cloakly réécrit la zone de saisie juste avant l'envoi, mais le script du
-  fournisseur peut lire cette zone pendant la frappe (brouillons, télémétrie de saisie). Seul l'envoi intercepté
-  (Entrée, bouton, formulaire) est protégé ; un envoi par un autre moyen (dictée, pièce jointe, glisser-déposer,
-  raccourci propre au site) ne l'est pas. Une protection complète demanderait une zone de saisie propre à Cloakly.
-- **Réidentification par recoupement** : ce qui reste visible (ville, métier, employeur, dates, contexte médical) peut
-  suffire à reconnaître quelqu'un. Les organisations et lieux ne sont repérés qu'avec le modèle NER.
-- **Noms** : sans NER, un nom sans indice (ni civilité, ni présentation, ni prénom connu) passe. Une personnalité
-  publique peut être masquée à tort (« Quel rôle a joué Marie Curie ? ») : la case est alors décochable.
-- **Secrets** : seuls les formats connus et les secrets annoncés par un libellé sont repérés ; une clé
-  sans préfixe ni libellé n'est pas reconnue.
-- Les sélecteurs des sites changent souvent ; un sélecteur cassé rend l'interception inopérante sur ce site.
-- La table de correspondance (valeurs d'origine) reste en mémoire (`storage.session`) jusqu'à la fermeture du
-  navigateur ou à l'effacement manuel.
-
-## L'IA locale
-
-| Modèle                                                                                                                               | Rôle                                  | Téléchargement | Exécution                                                  |
-| ------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ---------------- | ----------------------------------------------------------- |
-| [`Xenova/distilbert-base-multilingual-cased-ner-hrl`](https://huggingface.co/Xenova/distilbert-base-multilingual-cased-ner-hrl) (q8) | Personnes, organisations, lieux        | ~135 Mo          | WASM (processeur), ~20–100 ms                              |
-| [`onnx-community/gemma-3-1b-it-ONNX`](https://huggingface.co/onnx-community/gemma-3-1b-it-ONNX) (q4f16)                              | Passages confidentiels par le contexte | ~760 Mo          | WebGPU si disponible, sinon processeur (plusieurs secondes) |
-
-- Les modèles sont **désactivés par défaut** : il faut les activer dans l'onglet « IA locale » du popup, qui affiche la progression du téléchargement.
-- Ils sont téléchargés **une seule fois** depuis Hugging Face, puis gardés dans le cache du navigateur. **Le contenu de vos messages n'est jamais envoyé** : seuls les fichiers des modèles sont téléchargés.
-- Ils tournent dans un [document offscreen](https://developer.chrome.com/docs/extensions/reference/api/offscreen) via [transformers.js](https://github.com/huggingface/transformers.js). Le moteur ONNX Runtime (WASM) est embarqué dans l'extension, car MV3 interdit le code distant.
-- Le LLM n'est consulté que pour les messages d'au moins 40 caractères et 6 mots.
-
-### Pourquoi ces modèles (évaluation)
-
-`npm run eval:ai` exécute les modèles sous Node sur des messages français types. Résultats avec le prompt
-et l'analyseur de Cloakly :
-
-| Message                    | Qwen2.5-0.5B | Qwen3-0.6B                           | LFM2-700M              | **Gemma-3-1B (retenu)**          |
-| -------------------------- | ------------ | ------------------------------------ | ---------------------- | -------------------------------------- |
-| Rachat non annoncé        | raté        | phrases entières (consigne incluse) | raté                  | « rachat de Biocoop », « 15 mars » |
-| Salaire + arrêt maladie   | partiel      | ✓                                   | raté                  | ✓                                     |
-| Question TCP/UDP           | faux positif | ✓                                   | répond à la question | ✓                                     |
-| Poème sur Paris           | faux positif | ✓                                   | faux positif           | ✓                                     |
-| CA non publié + fermeture | raté        | ✓                                   | partiel                | ✓ (précis)                           |
-| Napoléon à Waterloo      | faux positif | ✓                                   | faux positif           | ✓                                     |
-
-**Garde-fous contre les erreurs du LLM :**
-
-- Un extrait qui ne figure pas **mot pour mot** dans le message est rejeté (les petits modèles inventent).
-- Un extrait qui couvre presque tout le message est rejeté.
-- Un verdict « risqué » sans extrait vérifiable n'interrompt pas l'utilisateur.
-- Les extraits sont découpés autour des détections plus fiables : un extrait IA n'avale jamais un e-mail trouvé par les règles.
-
-**Limites connues :** ces modèles restent petits. Ils ratent des cas, en signalent d'autres à tort, et le LLM
-est lent sans WebGPU. Ils complètent les règles sans les remplacer, et l'utilisateur valide toujours.
-
-## Sites pris en charge
-
-ChatGPT (`chatgpt.com`, `chat.openai.com`), Claude (`claude.ai`), Gemini (`gemini.google.com`),
-Le Chat (`chat.mistral.ai`). Les sélecteurs sont dans [`src/shared/sites.ts`](src/shared/sites.ts). Ces
-sites changent souvent leur interface : à vérifier régulièrement.
-
-## Installation (mode développeur)
+## Install (developer mode)
 
 ```bash
-npm install
+git clone https://github.com/Ngoda-Boece/cloakly && cd cloakly
+npm ci
 npm run build
 ```
 
-Dans Chrome : `chrome://extensions` → **mode développeur** → **Charger l'extension non empaquetée** → dossier `dist/`.
-Rechargez ensuite les onglets des sites d'IA déjà ouverts.
+In Chrome: `chrome://extensions` → **Developer mode** → **Load unpacked** → the `dist/` folder. Reload the AI sites' tabs that were already open. The AI models are **off by default**; turn them on in the "IA locale" tab of the popup.
 
-## Développement
-
-| Commande                 | Rôle                                                                                                                                 |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run dev`          | serveur Vite : popup sur `/` (sans IA hors extension), chat simulé sur `/demo/`                                                  |
-| `npm test`             | tests Vitest : moteur, IA (logique pure), réglages, intercepteur et comportement réseau simulé dans jsdom, objectifs de métriques |
-| `npm run eval:privacy` | mesures de protection et de préservation de la tâche (`-- --set holdout`, `-- --level maximum`, `-- --engine <dossier>`)      |
-| `npm run lint`         | Oxlint                                                                                                                                |
-| `npm run build`        | TypeScript + build du popup, de l'offscreen, du service worker et du content script dans `dist/`                                    |
-| `npm run eval:ai`      | évalue les modèles sur des messages types (`-- ner` ou `-- llm` pour n'en lancer qu'un)                                         |
-| `npm run icons`        | régénère les icônes PNG                                                                                                           |
+| Command | Purpose |
+|---|---|
+| `npm run dev` | Vite: popup on `/`, simulated chat on `/demo/` |
+| `npm test` | 211 Vitest tests: engine, AI logic, settings, interceptor and simulated network behaviour in jsdom, metric objectives |
+| `npm run eval:privacy` | protection metrics (`-- --set holdout`, `-- --level maximum`, `-- --engine <dir>`) |
+| `npm run eval:ai` | model evaluation (downloads the models) |
+| `npm run lint` | Oxlint |
 
 ## Architecture
 
-```
-content script (page du site)          service worker              document offscreen
- ├─ intercepte l'envoi                  └─ relaie les messages ──▶  └─ transformers.js + ONNX Runtime
- ├─ règles (synchrones)                    et crée l'offscreen          ├─ NER (WASM)
- ├─ demande l'analyse IA ─────────────────────────────────────────▶    └─ mini-LLM (WebGPU / WASM)
- ├─ fusionne, affiche la revue, réécrit et vérifie
- └─ panneau d'alias / restauration
-```
-
-```
-src/engine/       logique pure et testée : règles et contexte, noms et adresses, tâche, NER → positions, prompt et
-                  analyse du LLM, fusion, pseudonymisation, validation indépendante
-src/engine/eval/  jeux synthétiques annotés et calcul des métriques
-src/ai/           protocole de messages, modèles retenus, runtime (offscreen) et client
-src/background/   service worker (relais + création du document offscreen)
-src/offscreen/    point d'entrée du document offscreen
-src/content/      interception, éditeurs, fenêtres, panneau d'alias
-src/shared/       réglages (chrome.storage.local), statistiques locales, sites pris en charge
-public/manifest.json   les URL doivent correspondre à src/shared/sites.ts (vérifié par un test)
-scripts/          évaluation des modèles, génération des icônes
-demo/index.html   chat simulé pour les tests manuels
+```mermaid
+flowchart LR
+    subgraph Page["AI site tab"]
+      C[Content script<br/>intercepts the send<br/>rules, review, rewrite, check]
+    end
+    subgraph Ext["Extension"]
+      W[Service worker<br/>relay]
+      O[Offscreen document<br/>transformers.js + ONNX Runtime<br/>NER WASM · LLM WebGPU/WASM]
+    end
+    C -- chrome.runtime --> W --> O
+    O -- detections --> C
 ```
 
-Stockage : réglages et statistiques dans `chrome.storage.local` (jamais synchronisés), alias dans
-`chrome.storage.session` (effacé à la fermeture du navigateur), modèles dans le cache du navigateur.
+- The review and the alias panel live in a **closed Shadow DOM**: the site's own script cannot read the original values or the mapping table.
+- The content script is injected at `document_start` and intercepts before session aliases load. No prompt is ever logged.
+- Settings and statistics in `chrome.storage.local` (never synced); aliases in `chrome.storage.session` (cleared when the browser closes); models in the browser cache, downloaded once from Hugging Face. Only model files are downloaded, never your messages.
+- ONNX Runtime (WASM) ships inside the extension, because Manifest V3 forbids remote code.
 
-Confidentialité des échanges internes : le texte ne sort jamais de l'extension (messages `chrome.runtime` vers le
-document offscreen, aucun appel réseau avec le contenu). La revue et le panneau d'alias sont dans un Shadow DOM
-**fermé** : le script du site ne peut pas y lire les valeurs d'origine ni la table de correspondance. Le content
-script est injecté dès `document_start` et intercepte avant le chargement des alias de session. Aucun prompt n'est
-journalisé.
+## Known limits and residual risks
+
+- **The site sees what you type.** Cloakly rewrites the input just before sending, but the provider's script can read the box while you type (drafts, typing telemetry). Only the intercepted send is protected; dictation, attachments, drag and drop or a site-specific shortcut are not.
+- **Re-identification by cross-checking**: what stays visible (city, job, employer, dates, medical context) can be enough to recognise someone. Organisations and places are only found with the NER model.
+- **Names**: without NER, a name with no clue passes. A public figure can be masked by mistake ("What role did Marie Curie play?"); that item can be unticked.
+- **Secrets**: only known formats and labelled secrets are found; a key with no prefix and no label is not.
+- AI sites change their markup often; a broken selector disables interception on that site. Selectors are in [`src/shared/sites.ts`](src/shared/sites.ts).
+- The engine and the interface are tuned for French.
+
+## FAQ
+
+**Does Cloakly send my messages anywhere?** No. Analysis runs in the page and in an offscreen document of the extension. The only network traffic is the one-time download of the model files, if you turn the models on.
+
+**Is it on the Chrome Web Store?** Not yet. Install it in developer mode as above.
+
+**Can I get my real data back in the AI's answer?** Yes. Paste the answer into the alias panel and Cloakly puts the original values back, locally.
+
+## License
+
+[Apache-2.0](./LICENSE). The AI models keep their own licences (see their Hugging Face pages). GitHub's "Cite this repository" button uses [`CITATION.cff`](./CITATION.cff).
+
+Built by [Ngoda Boece](https://ngoda-boece.pages.dev/en/), AI & data student in Paris.
