@@ -3,17 +3,22 @@ import {
   classifySensitiveData,
   ENTITY_CATEGORY,
   mergeEntities,
+  SECRET_TYPES,
   type CategoryId,
   type PrivacyLevel,
   type SensitiveEntity,
 } from "./detect";
+import { fold } from "./context";
 import type { ContextVerdict } from "./llmPrompt";
-import { analyzeTask, protectedParameters, type TaskProfile } from "./task";
+import { isCommonCapitalized, isKnownFirstName } from "./names";
+import { analyzeTask, protectedParameters, SENSITIVE_KEYWORDS, type TaskProfile } from "./task";
 
 export type AnalysisSettings = {
   categories: readonly CategoryId[];
   customTerms: readonly string[];
   level?: PrivacyLevel;
+  /** Valeurs que l'utilisateur a décochées plusieurs fois : proposées décochées (jamais un secret, ignorées en niveau maximal). */
+  allowTerms?: readonly string[];
 };
 
 /** Résultat brut des modèles IA, tel que renvoyé par le document offscreen. */
@@ -154,7 +159,89 @@ function withoutTaskParameters(excerpt: SensitiveEntity, task: TaskProfile): Sen
   return subtractCovered(excerpt, parameters);
 }
 
+/** Sujets confidentiels par nature, même sans nom ni chiffre (préfixes repliés). */
+const CONFIDENTIAL_TOPICS = [
+  ...SENSITIVE_KEYWORDS.health,
+  ...SENSITIVE_KEYWORDS.children,
+  ...SENSITIVE_KEYWORDS.intimate,
+  ...SENSITIVE_KEYWORDS.legal,
+  "rachat", "fusion", "acquisition", "cession", "licenci", "plan social", "suppression", "fermeture", "restructur",
+  "confidenti", "non publi", "non annonc", "embargo", "poursuivi", "fraude", "salaire", "merger", "layoff", "closure",
+  "lawsuit", "salary", "unannounced",
+];
+
+/**
+ * Un extrait de contexte (IA) n'est masqué que s'il porte un fait précis : un
+ * chiffre, un nom propre, un prénom (même en minuscules), un identifiant
+ * (« jean.dupont », « [at] ») ou un sujet confidentiel par nature. Le mini-LLM
+ * cite volontiers des libellés génériques (« numéro client », « crédit auto »,
+ * « enverra le contrat depuis ») : les masquer ne protège rien et rend la
+ * demande incompréhensible.
+ */
+function carriesSpecificFact(excerpt: SensitiveEntity, text: string): boolean {
+  // Du code cité n'est jamais un fait confidentiel : ses secrets relèvent des règles.
+  if (CODE_SYNTAX.test(excerpt.value)) return false;
+  if (/\d/.test(excerpt.value) || /\[(?:at|point|dot)\]|@|\p{Ll}{2,}\.\p{Ll}{2,}(?![\p{L}(])/iu.test(excerpt.value)) return true;
+  const folded = ` ${fold(excerpt.value).replace(/[^\p{L}\s']+/gu, " ")} `;
+  if (CONFIDENTIAL_TOPICS.some((topic) => folded.includes(` ${topic}`))) return true;
+  for (const match of excerpt.value.matchAll(/\p{L}[\p{L}\p{M}'’-]*/gu)) {
+    const word = match[0];
+    if (isKnownFirstName(word)) return true;
+    const before = text.slice(0, excerpt.start + match.index).trimEnd();
+    const sentenceStart = before === "" || /[.!?:\n«"“]$/u.test(before);
+    // Nom propre : majuscule hors début de phrase ; un sigle court (URL, API) n'en est pas un.
+    if (/^\p{Lu}/u.test(word) && !sentenceStart && !isCommonCapitalized(word) && !/^\p{Lu}{2,4}$/u.test(word)) return true;
+  }
+  return false;
+}
+
+/** Appel de fonction, accolades, affectation : « requests.get(URL », « print(r) », « x = 1; ». */
+const CODE_SYNTAX = /[\p{L}\d_]\(|[{};]|[\p{L}\d_\])]\s*=[^=]/u;
+
+/**
+ * L'extrait vu sans ce dont la tâche a besoin (montant, date, heure, référence
+ * gardée par les règles) : « vélo à 104,22 € » se réduit à « vélo à », qui ne
+ * révèle rien. Le chiffre d'une tâche n'est pas, à lui seul, un fait confidentiel.
+ */
+function withoutUsefulValues(excerpt: SensitiveEntity, task: TaskProfile, kept: readonly SensitiveEntity[]): SensitiveEntity {
+  let value = excerpt.value;
+  for (const span of [...task.parameters, ...kept]) {
+    const from = Math.max(span.start, excerpt.start) - excerpt.start;
+    const to = Math.min(span.end, excerpt.end) - excerpt.start;
+    if (from < to) value = value.slice(0, from) + " ".repeat(to - from) + value.slice(to);
+  }
+  return { ...excerpt, value };
+}
+
+export const LEARNED_REASON = "appris de vos corrections";
+
+/**
+ * Passe en « conservé » les détections que l'utilisateur a appris à Cloakly à garder.
+ * Elles restent visibles (décochées) dans la revue : rien n'est retiré en silence.
+ */
+function applyAllowTerms(analysis: MessageAnalysis, settings: AnalysisSettings): MessageAnalysis {
+  if (!settings.allowTerms?.length || settings.level === "maximum") return analysis;
+  const allowed = new Set(settings.allowTerms.map((term) => fold(term.trim())));
+  const learned = (entity: SensitiveEntity) => !SECRET_TYPES.has(entity.type) && allowed.has(fold(entity.value.trim()));
+  if (!analysis.entities.some(learned)) return analysis;
+  const moved = analysis.entities.filter(learned).map((entity) => ({ ...entity, decision: "keep" as const, reason: LEARNED_REASON }));
+  return {
+    ...analysis,
+    entities: analysis.entities.filter((entity) => !learned(entity)),
+    kept: [...analysis.kept, ...moved].sort((a, b) => a.start - b.start),
+  };
+}
+
 export function analyzeMessage(
+  text: string,
+  settings: AnalysisSettings,
+  findings: AiFindings | null,
+  aliases?: AliasRegistry
+): MessageAnalysis {
+  return applyAllowTerms(analyzeWithoutLearning(text, settings, findings, aliases), settings);
+}
+
+function analyzeWithoutLearning(
   text: string,
   settings: AnalysisSettings,
   findings: AiFindings | null,
@@ -164,8 +251,16 @@ export function analyzeMessage(
   const task = analyzeTask(text);
   const classified = classifySensitiveData(text, settings);
   const rules = classified.filter((entity) => entity.decision !== "keep");
+  // Ce que les règles ont examiné puis gardé (personnalité publique, n° de commande, IP
+  // privée…) le reste : le NER et le mini-LLM ne voient pas pourquoi c'est utile à la tâche.
+  const keptByRules = classified.filter((entity) => entity.decision === "keep");
+  const overlapsKept = (entity: SensitiveEntity) =>
+    keptByRules.some((kept) => entity.start < kept.end && kept.start < entity.end);
   const ner = (findings?.ner ?? []).filter(
-    (entity) => allowed.has(ENTITY_CATEGORY[entity.type]) && text.slice(entity.start, entity.end) === entity.value
+    (entity) =>
+      allowed.has(ENTITY_CATEGORY[entity.type]) &&
+      text.slice(entity.start, entity.end) === entity.value &&
+      !overlapsKept(entity)
   );
   const base = mergeEntities([...rules, ...rememberedEntities(text, aliases, settings), ...ner]);
   const keptCandidates = (masked: SensitiveEntity[]) =>
@@ -190,8 +285,10 @@ export function analyzeMessage(
   const entities = mergeEntities([
     ...base,
     ...excerpts
-      .flatMap((excerpt) => subtractCovered(excerpt, base))
-      .flatMap((excerpt) => withoutTaskParameters(excerpt, task)),
+      .filter((excerpt) => carriesSpecificFact(withoutUsefulValues(excerpt, task, keptByRules), text))
+      .flatMap((excerpt) => subtractCovered(excerpt, [...base, ...keptByRules]))
+      .flatMap((excerpt) => withoutTaskParameters(excerpt, task))
+      .filter((excerpt) => carriesSpecificFact(excerpt, text)),
   ]);
   return { entities, kept: keptCandidates(entities), task };
 }

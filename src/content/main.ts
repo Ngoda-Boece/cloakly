@@ -1,9 +1,11 @@
 import { analyzeWithAi, loadModels } from "../ai/client";
 import { createAliasRegistry } from "../engine/anonymize";
 import { DEFAULT_SETTINGS, loadSettings, onSettingsChanged, type Settings } from "../shared/settings";
+import { recordCorrections } from "../shared/learning";
 import { findSiteForHost } from "../shared/sites";
 import { recordStats } from "../shared/stats";
 import { loadAliases, saveAliases } from "./aliasStore";
+import { applyTheme } from "./dialog";
 import { installInterceptor } from "./interceptor";
 import { createAliasPanel } from "./panel";
 
@@ -25,6 +27,7 @@ if (site) {
   loadSettings()
     .then((loaded) => {
       settings = loaded;
+      applyTheme(document, loaded.theme);
       warmUp(loaded);
     })
     .catch((error: unknown) => {
@@ -33,6 +36,7 @@ if (site) {
 
   onSettingsChanged((next) => {
     settings = next;
+    applyTheme(document, next.theme);
     warmUp(next);
   });
 
@@ -52,6 +56,7 @@ if (site) {
       panel?.refresh();
     },
     onStats: (delta) => void recordStats(delta),
+    onCorrections: (corrections) => void recordCorrections(corrections),
   });
 
   void loadAliases(host).then((stored) => {

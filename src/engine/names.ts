@@ -82,6 +82,16 @@ const KNOWLEDGE_CUES = [
   "lycee", "college", "ecole", "universite", "hopital", "prix", "president", "roi", "reine", "empereur",
 ];
 
+/** Prénom courant, quelle que soit la casse (« fatou » comme « Fatou »). */
+export function isKnownFirstName(word: string): boolean {
+  return FIRST_NAMES.has(fold(word).split(/[-'’]/)[0]);
+}
+
+/** Mot qui prend une majuscule sans désigner quelqu'un (jour, produit, formule…). */
+export function isCommonCapitalized(word: string): boolean {
+  return NOT_NAMES.has(fold(word));
+}
+
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -157,13 +167,21 @@ const CUES: Cue[] = [
     reason: "lien avec une personne",
   },
   {
-    regex: new RegExp(`(?:^|[\\n.!?]\\s*)(?:${GREETINGS})\\s+(${NAME})(?=\\s*[,!\\n:]|\\s*$)`, "gu"),
+    // Aussi dans un message cité : « Traduis : « Bonjour Maëlle, … » ».
+    regex: new RegExp(`(?:^|[\\n.!?:«"“]\\s*)(?:${GREETINGS})\\s+(${NAME})(?=\\s*[,!\\n:]|\\s*$)`, "gu"),
     score: 0.75,
     reason: "salutation",
     strict: true,
   },
   {
     regex: new RegExp(`(?:${SIGNOFFS})\\s*[,.!]?[ \\t]*\\n+[ \\t]*(${NAME})[ \\t]*(?=\\n|$)`, "gu"),
+    score: 0.85,
+    reason: "signature",
+    strict: true,
+  },
+  {
+    // Signature sur la même ligne, en fin de message cité : « … Cordialement, Clémence Hamon ».
+    regex: new RegExp(`(?<![\\p{L}])(?:${SIGNOFFS})\\s*,[ \\t]*(${NAME})[ \\t]*(?=[»"”])`, "gu"),
     score: 0.85,
     reason: "signature",
     strict: true,
@@ -199,6 +217,9 @@ function isSentenceStart(text: string, start: number): boolean {
   return before === "" || /[.!?:\n"«“(\-•*]$/u.test(before);
 }
 
+/** Nom en capitales qui précède immédiatement un prénom (cherché à la fin du texte qui le précède). */
+const PRECEDING_CAPS = new RegExp(`(?<![\\p{L}\\p{N}])(${CAPS_WORD})[ \\t]+$`, "u");
+
 /** Personnes repérées par des indices, puis par les prénoms connus. */
 export function detectPersons(text: string, options: { strictPublicFigures?: boolean } = {}): Candidate[] {
   const found: Candidate[] = [];
@@ -222,9 +243,17 @@ export function detectPersons(text: string, options: { strictPublicFigures?: boo
   for (const match of text.matchAll(lexicon)) {
     const first = match[1];
     if (!FIRST_NAMES.has(fold(first).split(/[-'’]/)[0])) continue;
-    const surname = match[3] && !NOT_NAMES.has(fold(match[3])) ? match[3] : null;
-    const start = match.index;
-    const full = surname ? first + match[2] : first;
+    let surname = match[3] && !NOT_NAMES.has(fold(match[3])) ? match[3] : null;
+    let start = match.index;
+    let full = surname ? first + match[2] : first;
+    // Forme administrative « NOM Prénom » : « SCHMITT Rachid ». Au moins 4 lettres,
+    // pour ne pas prendre un sigle (« DRH Sophie », « CEO Marc ») pour un nom.
+    const before = PRECEDING_CAPS.exec(text.slice(0, start));
+    if (!surname && before && before[1].replace(/[-'’]/g, "").length >= 4 && !NOT_NAMES.has(fold(before[1]))) {
+      surname = before[1];
+      start = before.index;
+      full = text.slice(start, match.index + first.length);
+    }
     if (found.some((other) => start < other.end && other.start < start + full.length)) continue;
 
     // « la vie de Victor Hugo » : une personnalité publique, utile telle quelle.
@@ -257,7 +286,58 @@ export function detectPersons(text: string, options: { strictPublicFigures?: boo
     }
   }
 
+  if (!/\p{Lu}/u.test(text)) found.push(...lowercasePersons(text, found));
+
   return withOtherOccurrences(text, found);
+}
+
+/** Prénoms qui sont aussi des mots courants : sans majuscule, impossible de trancher. */
+const LOWERCASE_AMBIGUOUS = new Set(["pierre", "olivier", "claire", "marc", "jean", "amine", "nancy", "martin"]);
+
+/** Mots qui suivent un prénom sans être un nom de famille : « lucas est malade », « pour ines demain ». */
+const NOT_SURNAMES = new Set(
+  (
+    "qui que quoi et ou est a va vient etait sera sont ont avait doit peut veut fait dit ne n pas le la les un une " +
+    "de du des au aux en dans sur pour par avec sans chez mais donc car si se sa son ses ce cette demain hier " +
+    "aujourd ce soir matin lundi mardi mercredi jeudi vendredi samedi dimanche aussi encore deja tres bien merci " +
+    "and is was has will can the to of in on at for with"
+  ).split(" ")
+);
+
+/**
+ * Message tapé tout en minuscules (« écris un mot pour fatou renaud ») : les
+ * indices de casse manquent, on se fie aux prénoms connus non ambigus, suivis
+ * éventuellement d'un nom.
+ */
+function lowercasePersons(text: string, found: readonly Candidate[]): Candidate[] {
+  const result: Candidate[] = [];
+  const word = /(?<![\p{L}\p{N}_@.])(\p{Ll}[\p{Ll}\p{M}]+(?:[-'’]\p{Ll}[\p{Ll}\p{M}]+)?)(?![\p{L}\p{N}_@])/gu;
+  const words = [...text.matchAll(word)];
+
+  for (let index = 0; index < words.length; index += 1) {
+    const first = words[index];
+    const folded = fold(first[1]);
+    if (!FIRST_NAMES.has(folded.split(/[-'’]/)[0]) || LOWERCASE_AMBIGUOUS.has(folded)) continue;
+    const start = first.index;
+    if (found.some((other) => start < other.end && other.start < start + first[1].length)) continue;
+
+    const next = words[index + 1];
+    const adjacent = next && /^[ \t]+$/.test(text.slice(start + first[1].length, next.index));
+    const surname = adjacent && next[1].length >= 3 && !NOT_SURNAMES.has(fold(next[1])) && !NOT_NAMES.has(fold(next[1]));
+    const end = surname ? next.index + next[1].length : start + first[1].length;
+    result.push({
+      type: "PERSON",
+      value: text.slice(start, end),
+      start,
+      end,
+      score: surname ? 0.7 : 0.55,
+      reason: surname ? "prénom et nom (minuscules)" : "prénom (minuscules)",
+      source: "rules",
+      decision: precededByKnowledgeCue(text, start) ? "keep" : "mask",
+    });
+    if (surname) index += 1;
+  }
+  return result;
 }
 
 /**
@@ -276,6 +356,8 @@ function withOtherOccurrences(text: string, found: Candidate[]): Candidate[] {
       const last = tokens.at(-1)!;
       if (last.length >= 3 && !NOT_NAMES.has(fold(last))) forms.set(last, person);
       if (FIRST_NAMES.has(fold(tokens[0]))) forms.set(tokens[0], person);
+      // « SCHMITT Rachid … SCHMITT a validé » : le nom en capitales placé en tête.
+      else if (/^\p{Lu}{4,}$/u.test(tokens[0]) && !NOT_NAMES.has(fold(tokens[0]))) forms.set(tokens[0], person);
     }
   }
 

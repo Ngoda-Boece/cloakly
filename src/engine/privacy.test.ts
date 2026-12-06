@@ -59,6 +59,7 @@ describe("noms de personnes (sans modèle)", () => {
     ["Mon fils Lucas a de la fièvre.", "Lucas"],
     ["Nom : Karim Benali\nPoste : développeur", "Karim Benali"],
     ["Peux-tu corriger ?\nBonjour Sophie,\nmerci.\nCordialement,\nLaurent Chevalier", "Laurent Chevalier"],
+    ["Le projet est piloté par MOREAU Julie depuis mars.", "MOREAU Julie"],
   ])("détecte la personne dans « %s »", (text, name) => {
     expect(masked(text)).toContain(`PERSON:${name}`);
     expect(run(text).sanitized).not.toContain(name);
@@ -67,6 +68,24 @@ describe("noms de personnes (sans modèle)", () => {
   it("ne prend pas pour des personnes les mots capitalisés ordinaires", () => {
     expect(masked("Hello World, bonjour Claude ! interface User { name: String }")).toEqual([]);
     expect(masked("Explique-moi la différence entre TCP et UDP.")).toEqual([]);
+  });
+
+  it("repère un nom tapé en minuscules, sans prendre les prénoms ambigus ou les verbes", () => {
+    expect(masked("prépare une lettre pour sarah benoit avant vendredi")).toEqual(["PERSON:sarah benoit"]);
+    expect(masked("mon fils hugo est malade, que faire ?")).toEqual(["PERSON:hugo"]);
+    expect(masked("la pierre de l'olivier est claire")).toEqual([]);
+    // Avec des majuscules, la casse reste un indice : pas de recherche en minuscules.
+    expect(masked("Explique la recette de la tarte de julie.")).toEqual([]);
+  });
+
+  it("ne prend pas un sigle placé avant un prénom pour un nom de famille", () => {
+    expect(masked("Notre DRH Sophie a validé, le CEO Marc aussi.")).toEqual(["PERSON:Sophie", "PERSON:Marc"]);
+  });
+
+  it("masque aussi le nom en capitales quand il réapparaît seul", () => {
+    expect(run("MOREAU Julie a signé, MOREAU rappellera lundi.").sanitized).toBe(
+      "[PERSONNE_1] a signé, [PERSONNE_1] rappellera lundi."
+    );
   });
 
   it("garde une personnalité publique dans une question de culture, la masque en niveau maximal", () => {
@@ -161,6 +180,8 @@ describe("secrets et authentification", () => {
     ["STRIPE_KEY=rk_live_abcdefghijklmnop12", "rk_live_abcdefghijklmnop12"],
     ["Mon mot de passe Wi-Fi est Tr0ub4dor&3", "Tr0ub4dor&3"],
     ["Le code PIN de ma carte est 4821", "4821"],
+    ["Le serveur a pour mot de passe Lune#81q.", "Lune#81q"],
+    ["I connect with the password Rivet77! daily", "Rivet77!"],
     ["hf_abcdefghijklmnopqrstuvwxyz0123456789", "hf_abcdefghijklmnopqrstuvwxyz0123456789"],
   ])("ne laisse jamais passer « %s »", (text, value) => {
     const { sanitized, protection } = run(text);
@@ -176,6 +197,8 @@ describe("secrets et authentification", () => {
     "token count is 1500",
     "Le token JWT expire après 3600 secondes.",
     "interface Login { password: string }",
+    "Je me connecte avec le mot de passe habituel depuis hier.",
+    "Le compte a pour mot de passe celui par défaut.",
   ])("ne voit pas de secret dans « %s »", (text) => {
     expect(detectSecrets(text)).toEqual([]);
   });
