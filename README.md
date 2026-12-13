@@ -11,7 +11,7 @@
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0"></a>
 </p>
 
-**Cloakly is a Chrome extension that finds and pseudonymises your confidential data before you send it to an AI assistant** (ChatGPT, Claude, Gemini, Le Chat). Names, e-mails, IBANs, card numbers, social security numbers, API keys, passwords and your own confidential terms become markers like `[PERSON_1]`. Everything happens in your browser: deterministic rules, plus two small AI models that run locally. Your messages never leave the tab.
+**Cloakly is a Chrome extension that finds and pseudonymises your confidential data before you send it to an AI assistant** (ChatGPT, Claude, Gemini, Le Chat). Names, e-mails, IBANs, card numbers, social security numbers, API keys, passwords and your own confidential terms become markers like `[PERSON_1]`. Everything happens in your browser: deterministic rules, plus two small AI models that run locally. Your messages never leave the tab. Built by [Ngoda Boece](https://ngodaboece.com/en/).
 
 <img src="docs/assets/demo.gif" alt="Cloakly demo on a local simulated chat: the user types a message with a name, an e-mail, an IBAN and a confidential project name, presses Enter; Cloakly shows the 4 detected items and the rewritten message, then sends it with markers [PERSONNE_1], [EMAIL_1], [IBAN_1], [TERME_CONFIDENTIEL_1]." width="100%">
 
@@ -120,4 +120,4 @@ flowchart LR
 
 [Apache-2.0](./LICENSE). The AI models keep their own licences (see their Hugging Face pages). GitHub's "Cite this repository" button uses [`CITATION.cff`](./CITATION.cff).
 
-Built by [Ngoda Boece](https://ngoda-boece.pages.dev/en/), AI & data student in Paris.
+Built by [Ngoda Boece](https://ngodaboece.com/en/), AI & data student in Paris.
