@@ -8,7 +8,7 @@ import {
 } from "../engine/anonymize";
 import type { SensitiveEntity } from "../engine/detect";
 import type { ContextVerdict } from "../engine/llmPrompt";
-import { expandOccurrences, protect, validateTransformation, verifyEditorContent } from "../engine/protect";
+import { expandOccurrences, normalizeForComparison, protect, validateTransformation, verifyEditorContent } from "../engine/protect";
 import type { TaskProfile } from "../engine/task";
 import { findCorrections, type Correction } from "../shared/learning";
 import type { Settings } from "../shared/settings";
@@ -61,6 +61,10 @@ function analysisSettings(settings: Settings): AnalysisSettings {
   };
 }
 
+function sameText(a: string, b: string): boolean {
+  return normalizeForComparison(a) === normalizeForComparison(b);
+}
+
 export function aiKindsFor(settings: Settings, text: string) {
   return {
     ner: settings.ai.ner && settings.categories.includes("identities"),
@@ -105,8 +109,19 @@ export function installInterceptor(options: InterceptorOptions): () => void {
     }
   }
 
-  async function resubmit(editor: HTMLElement) {
+  /** L'éditeur que le site va réellement envoyer : il a pu recréer la zone de saisie entre-temps. */
+  function liveEditor(editor: HTMLElement): HTMLElement | null {
+    return editor.isConnected ? editor : findEditor();
+  }
+
+  /**
+   * Relance l'envoi. `expected` est le texte analysé : si la zone de saisie a
+   * changé pendant l'attente, rien ne part. Renvoie faux dans ce cas.
+   */
+  async function resubmit(origin: HTMLElement, expected: string): Promise<boolean> {
     const button = await waitForSendButton();
+    const editor = liveEditor(origin);
+    if (!editor || !sameText(readEditorText(editor), expected)) return false;
     bypass = true;
     try {
       if (button) {
@@ -125,11 +140,17 @@ export function installInterceptor(options: InterceptorOptions): () => void {
     } finally {
       bypass = false;
     }
+    return true;
   }
 
-  async function sendUnprotected(editor: HTMLElement) {
-    await resubmit(editor);
-    showToast(doc, "Message envoyé sans protection.", "warning");
+  function reportChanged() {
+    stats({ blocked: 1 });
+    showToast(doc, "Le message a changé pendant l'analyse : rien n'a été envoyé. Relancez l'envoi pour l'analyser à nouveau.", "warning");
+  }
+
+  async function sendUnprotected(editor: HTMLElement, text: string) {
+    if (await resubmit(editor, text)) showToast(doc, "Message envoyé sans protection.", "warning");
+    else reportChanged();
   }
 
   async function reportProblem(editor: HTMLElement, message: string) {
@@ -142,7 +163,11 @@ export function installInterceptor(options: InterceptorOptions): () => void {
         : `${message} Votre message n'est pas protégé.`,
       allowSendAnyway: !strict,
     });
-    if (choice === "send-anyway") await sendUnprotected(editor);
+    // L'éditeur peut contenir un remplacement partiel : on envoie ce qu'il affiche, choix explicite de l'utilisateur.
+    if (choice === "send-anyway") {
+      const live = liveEditor(editor);
+      if (live) await sendUnprotected(live, readEditorText(live));
+    }
   }
 
   function rulesOnly(text: string, settings: Settings): Analysis {
@@ -232,7 +257,7 @@ export function installInterceptor(options: InterceptorOptions): () => void {
     }
 
     if (choice === "send-original" || selected.length === 0) {
-      await sendUnprotected(editor);
+      await sendUnprotected(editor, text);
       return;
     }
 
@@ -246,11 +271,18 @@ export function installInterceptor(options: InterceptorOptions): () => void {
       return;
     }
 
-    const written = await writeEditorText(editor, protection.sanitized);
+    // Un texte ajouté depuis l'analyse serait effacé, et une zone recréée garderait l'original.
+    const target = liveEditor(editor);
+    if (!target || !sameText(readEditorText(target), text)) {
+      reportChanged();
+      return;
+    }
+
+    const written = await writeEditorText(target, protection.sanitized);
     const verified =
       written &&
       verifyEditorContent(
-        readEditorText(editor),
+        readEditorText(target),
         protection.sanitized,
         analysisSettings(settings),
         protection.spans.map((span) => span.original),
@@ -259,13 +291,16 @@ export function installInterceptor(options: InterceptorOptions): () => void {
 
     if (!verified) {
       await reportProblem(
-        editor,
+        target,
         "Cloakly n'a pas réussi à remplacer le texte dans la zone de saisie de façon vérifiable."
       );
       return;
     }
 
-    await resubmit(editor);
+    if (!(await resubmit(target, protection.sanitized))) {
+      reportChanged();
+      return;
+    }
     const count = new Set(protection.replacements.map((item) => item.alias)).size;
     stats({ protected: 1, masked: protection.replacements.length });
     const corrections = findCorrections(analysis, selected);
@@ -293,7 +328,7 @@ export function installInterceptor(options: InterceptorOptions): () => void {
         allowFallback: true,
       });
       if (choice === "send-anyway") {
-        await sendUnprotected(editor);
+        await sendUnprotected(editor, text);
         return;
       }
       if (choice === "cancel") {
@@ -304,8 +339,8 @@ export function installInterceptor(options: InterceptorOptions): () => void {
     }
 
     if (needsReview(analysis)) await review(editor, text, analysis);
+    else if (!(await resubmit(editor, text))) reportChanged();
     else {
-      await resubmit(editor);
       // Preuve visible que l'IA a bien tourné, même quand elle ne trouve rien.
       showToast(doc, `✓ Analysé localement (${analysis.engines}) : rien de sensible.`, "success", 3500);
     }

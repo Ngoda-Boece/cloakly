@@ -386,6 +386,36 @@ describe("intercepteur — IA locale", () => {
     expect(shadow()!.querySelector(".toast.success")?.textContent).toContain("Analysé localement (règles + NER + LLM");
   });
 
+  it("n'envoie pas un texte ajouté pendant l'analyse, qui n'a pas été vérifié", async () => {
+    let finish = () => {};
+    const editor = setup(undefined, () => new Promise((resolve) => {
+      finish = () => resolve({ ner: [], verdict: null, timings: {} });
+    }));
+    type(editor, "Explique-moi la photosynthèse en quelques phrases simples.");
+    clickSend();
+    type(editor, "Explique-moi la photosynthèse. Mon mail : paul@acme.fr");
+    finish();
+    await waitFor(() => shadow()?.querySelector(".toast.warning"));
+    expect(sent).toEqual([]);
+    expect(readEditorText(editor)).toContain("paul@acme.fr");
+  });
+
+  it("n'envoie pas l'original si le site a recréé la zone de saisie", async () => {
+    const editor = setup();
+    settings.ai = { ner: false, llm: false, locations: false };
+    type(editor, "Écris à paul@acme.fr");
+    clickSend();
+    const replace = await waitFor(() => dialogButton("Remplacer et envoyer"));
+    // Le site remonte son éditeur (React) : l'ancien n'est plus celui qui sera envoyé.
+    const fresh = editor.cloneNode(true) as HTMLElement;
+    editor.replaceWith(fresh);
+    document.getElementById("send")!.addEventListener("click", () => sent.push(readEditorText(fresh)));
+    replace.click();
+    await waitFor(() => sent.length > 0);
+    expect(readEditorText(fresh)).toBe("Écris à [EMAIL_1]");
+    expect(sent.at(-1)).toBe("Écris à [EMAIL_1]");
+  });
+
   it("n'interrompt pas pour un verdict sans extrait vérifiable", async () => {
     const editor = setup(undefined, async () => ({ ner: [], verdict: { risk: "high", reason: "?", excerpts: [] }, timings: {} }));
     type(editor, "Comment Napoléon a-t-il perdu à Waterloo, selon les historiens ?");
