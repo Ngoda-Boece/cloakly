@@ -7,6 +7,7 @@ import {
   type ReplacementSpan,
 } from "./anonymize";
 import { ALIAS_PATTERN, detectSecrets, detectSensitiveData, type SensitiveEntity } from "./detect";
+import { canonicalText } from "./normalize";
 import { analyzeTask, protectedParameters, type TaskProfile } from "./task";
 
 export type IssueCode =
@@ -73,10 +74,10 @@ function escapeRegExp(value: string) {
 
 /** Vrai si `value` apparaît encore dans `text` comme mot entier (casse ignorée). */
 function stillPresent(text: string, value: string): boolean {
-  const trimmed = value.trim();
+  const trimmed = canonicalText(value).trim();
   if (trimmed.length < 2) return false;
   const pattern = escapeRegExp(trimmed).replace(/\s+/g, "\\s+");
-  return new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, "iu").test(text);
+  return new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, "iu").test(canonicalText(text));
 }
 
 /** Le texte produit doit être l'original où seuls les passages remplacés diffèrent. */
