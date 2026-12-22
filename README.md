@@ -59,6 +59,9 @@ Principe : **minimiser les données personnelles exposées, pas les informations
 - **Le contexte décide** (`src/engine/context.ts`) : `0612345678` est un téléphone après « appelle-moi au » et une
   référence après « commande n° » ; une suite de 13 chiffres n'est un NIR qu'avec un libellé ou une clé valide ;
   un numéro n'est une carte que s'il passe Luhn **et** commence par le préfixe d'un réseau (Visa, Mastercard…).
+- **Texte normalisé avant lecture** (`src/engine/normalize.ts`) : espaces insécables, tirets typographiques, caractères
+  invisibles et accents décomposés, fréquents dans un texte collé, n'empêchent plus de reconnaître une donnée. Le
+  message envoyé garde sa typographie d'origine.
 - **Validation structurelle** : clé IBAN (mod 97), clé NIR, Luhn, plages IP, préfixes de cartes et de clés d'API.
 - **Contexte sensible** (santé, enfants, justice…) : les identifiants sont retirés, l'information utile à la demande
   (symptômes, posologie) est conservée.
@@ -124,6 +127,11 @@ au point, le score de 100 % y est donc optimiste. Ils ne prouvent pas la sécuri
   publique peut être masquée à tort (« Quel rôle a joué Marie Curie ? ») : la case est alors décochable.
 - **Secrets** : seuls les formats connus et les secrets annoncés par un libellé sont repérés ; une clé
   sans préfixe ni libellé n'est pas reconnue.
+- **Formats non repérés par les règles** : e-mail écrit « paul [at] acme.fr », numéro coupé par une tabulation ou un retour
+  à la ligne, jeton générique à points (`token: abc.def.ghi`, pris pour du code).
+- **Apprentissage local** (`chrome.storage.local`, conservé après fermeture) : termes confidentiels et valeurs
+  apprises y sont en clair ; les corrections en attente y sont sous forme d'empreintes SHA-256, qu'une
+  valeur courte (téléphone, prénom) ne protège pas vraiment. Rien n'est synchronisé ni transmis.
 - Les sélecteurs des sites changent souvent ; un sélecteur cassé rend l'interception inopérante sur ce site.
 - La table de correspondance (valeurs d'origine) reste en mémoire (`storage.session`) jusqu'à la fermeture du
   navigateur ou à l'effacement manuel.
@@ -191,6 +199,16 @@ Rechargez ensuite les onglets des sites d'IA déjà ouverts.
 | `npm run build`        | TypeScript + build du popup, de l'offscreen, du service worker et du content script dans `dist/`                                    |
 | `npm run eval:ai`      | évalue les modèles sur des messages types (`-- ner` ou `-- llm` pour n'en lancer qu'un)                                         |
 | `npm run icons`        | régénère les icônes PNG                                                                                                           |
+
+## Dépannage
+
+| Symptôme | Cause probable et solution |
+| --- | --- |
+| Rien n'est intercepté sur un site | Onglet ouvert avant l'installation : le recharger. Sinon, sélecteur périmé dans `src/shared/sites.ts`. |
+| « le service worker de Cloakly ne répond pas » | Recharger l'extension (↻ dans `chrome://extensions`), puis l'onglet. |
+| « Le message a changé pendant l'analyse » | Le texte a été modifié pendant l'analyse ; rien n'est parti, relancer l'envoi. |
+| « Analyse IA indisponible » | Continuer avec « Analyser sans l'IA », ou désactiver les modèles dans le popup. |
+| `npm ci` ou les scripts `eval:*` échouent | Node 22.12 ou plus récent est nécessaire (`node -v`). |
 
 ## Architecture
 

@@ -25,3 +25,9 @@ dist-ssr
 
 # Sorties temporaires de la boucle d'amélioration
 tmp
+
+# Livrables vidéo générés et secrets locaux
+brag-output*/
+.env
+.env.*
+!.env.example
