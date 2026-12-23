@@ -4,7 +4,7 @@ import { DEFAULT_SETTINGS, loadSettings, onSettingsChanged, type Settings } from
 import { recordCorrections } from "../shared/learning";
 import { findSiteForHost } from "../shared/sites";
 import { recordStats } from "../shared/stats";
-import { loadAliases, saveAliases } from "./aliasStore";
+import { followAliases, loadAliases, saveAliases } from "./aliasStore";
 import { applyTheme } from "./dialog";
 import { installInterceptor } from "./interceptor";
 import { createAliasPanel } from "./panel";
@@ -58,6 +58,8 @@ if (site) {
     onStats: (delta) => void recordStats(delta),
     onCorrections: (corrections) => void recordCorrections(corrections),
   });
+
+  followAliases(host, aliases, () => panel?.refresh());
 
   void loadAliases(host).then((stored) => {
     // Les alias attribués entre-temps restent prioritaires.

@@ -1,4 +1,5 @@
 import { ALIAS_PATTERN, type EntityType, type SensitiveEntity } from "./detect";
+import { canonicalText } from "./normalize";
 
 export type AliasEntry = { alias: string; original: string; type: EntityType };
 
@@ -162,6 +163,7 @@ function aliasFor(
 }
 
 function normalizeValue(entity: Pick<SensitiveEntity, "type" | "value">): string {
+  const value = canonicalText(entity.value);
   switch (entity.type) {
     case "PHONE":
     case "CREDIT_CARD":
@@ -170,14 +172,14 @@ function normalizeValue(entity: Pick<SensitiveEntity, "type" | "value">): string
     case "NATIONAL_ID":
     case "ACCOUNT_ID":
     case "REFERENCE":
-      return entity.value.replace(/[\s().-]/g, "").replace(/^(?:\+|00)33/, "0").toUpperCase();
+      return value.replace(/[\s().-]/g, "").replace(/^(?:\+|00)33/, "0").toUpperCase();
     case "API_KEY":
     case "JWT":
     case "PRIVATE_KEY":
     case "PASSWORD":
       return entity.value;
     default:
-      return entity.value.toLowerCase().replace(/\s+/g, " ");
+      return value.toLowerCase().replace(/\s+/g, " ");
   }
 }
 

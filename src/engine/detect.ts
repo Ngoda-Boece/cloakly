@@ -1,5 +1,6 @@
 import { BUSINESS_LABELS, labelAfter, labelBefore, TECHNICAL_LABELS, type ContextLabel } from "./context";
 import { detectAddresses, detectBirthDates, detectPersons } from "./names";
+import { normalizeForDetection, type NormalizedText } from "./normalize";
 import { analyzeTask, findParameters } from "./task";
 
 export type CategoryId =
@@ -250,19 +251,22 @@ function isSecretLike(value: string): boolean {
   );
 }
 
-function classifySecret(value: string, separator: string, keyword: string): Classification | null {
+function classifySecret(value: string, separator: string, keyword: string, quoted = false): Classification | null {
   if (PLACEHOLDER.test(value) || /^\[[A-Z_]+_\d+\]$/.test(value)) return null;
   if (NOT_SECRET_KEYS.test(keyword.trim())) return null;
-  const lowered = value.toLowerCase();
+  const lowered = value.toLowerCase().replace(/[.!?:]+$/, "");
   if (NOT_A_SECRET.has(lowered)) return null;
-  // Expression de code (« user.password », « getToken() ») : rien à masquer.
-  if (/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(value) || /[([]/.test(value)) return null;
+  // Expression de code (« user.password », « getToken() ») : rien à masquer. Entre guillemets, c'est une valeur.
+  if (!quoted && (/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(value) || /[([]/.test(value))) return null;
   // « code PIN : 1234 » : un PIN est numérique.
   if (/^pin$|code pin/i.test(keyword) && !/^\d{4,8}$/.test(value)) return null;
   // « mon mot de passe est oublié » : après « est / is », il faut une valeur qui ressemble à un secret.
   if (/^\s*(?:is|est|was|était)\s*$/i.test(separator) && !isSecretLike(value)) return null;
   return { score: 0.95, reason: "secret après un libellé explicite" };
 }
+
+/** Appel ou accès par indice : « input("… », « getPass() », « config[cle] ». */
+const CODE_CALL = /^[A-Za-z_$][\w$.]*(?:\([^)]*\)?|\[[^\]]*\]?)[;,]?$/;
 
 const SECRET_PATTERNS: Pattern[] = [
   {
@@ -335,8 +339,29 @@ const SECRET_PATTERNS: Pattern[] = [
       // « token count is 1500 », « password length: 12 » : une propriété du secret, pas le secret.
       const qualifiers = (match[2] ?? "").trim().split(/\s+/).filter(Boolean);
       if (qualifiers.some((word) => NOT_SECRET_KEYS.test(word) || /^(?:policy|requires?|exige|doit|must)$/i.test(word))) return null;
-      return classifySecret(value, match[3] ?? "", match[1] ?? "");
+      return classifySecret(value, match[3] ?? "", match[1] ?? "", match[7] === undefined);
     },
+  },
+  {
+    // Libellé en français courant : la suite est la valeur entière, même avec des
+    // crochets ou des points (« mot de passe : pa(ss)1234 », « mdp : soleil.lune »).
+    type: "PASSWORD",
+    regex: /(?<![\p{L}\p{N}_])(mots? de passe|mdp|code secret|code d['’]acc[eè]s)(\s*:\s*|\s+est\s+)([^\s"'`]{4,})/giu,
+    group: 3,
+    classify: (value, _context, match) => {
+      const trimmed = value.replace(/[.,;:!?)\]}»]+$/u, "");
+      if (trimmed.length < 4 || CODE_CALL.test(value) || value.replace(ALIAS_PATTERN, "") !== value) return null;
+      const classification = classifySecret(trimmed, match[2], match[1], true);
+      return classification && { ...classification, value: trimmed };
+    },
+  },
+  {
+    // Sans séparateur (« mdp Xy#12abcZ ») : seulement si la valeur mêle lettres, chiffres et symboles.
+    type: "PASSWORD",
+    regex:
+      /(?<![\p{L}\p{N}_])(?:mot de passe|mdp|password|pwd)\s+((?=[^\s"'`]*\p{L})(?=[^\s"'`]*\d)(?=[^\s"'`]*[#@$%&*^+=~§£€!?][^\s"'`])[^\s"'`]{5,}[^\s"'`.,;:!?)\]}»])/giu,
+    group: 1,
+    classify: (value) => (CODE_CALL.test(value) ? null : { score: 0.95, reason: "secret après un libellé explicite" }),
   },
   {
     // Libellé introduit par un verbe, sans séparateur : « a pour mot de passe Xy#12 »,
@@ -356,7 +381,8 @@ const SECRET_PATTERNS: Pattern[] = [
   {
     // Identifiants dans une URL : scheme://user:motdepasse@hôte
     type: "PASSWORD",
-    regex: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:([^\s@/]+)@/gi,
+    // Utilisateur facultatif (redis://:secret@hôte) ; un « @ » non encodé fait partie du mot de passe.
+    regex: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]*:([^\s/]+)@/gi,
     group: 1,
     classify: (value) => (PLACEHOLDER.test(value) ? null : { score: 0.97, reason: "identifiants dans une URL" }),
   },
@@ -429,7 +455,9 @@ const PRIVATE_IP = /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|1
 const STRUCTURED_PATTERNS: Pattern[] = [
   {
     type: "EMAIL",
-    regex: /(?<![\w.%+:/-])[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}\b/gi,
+    // « Email:paul@… » et « mailto:paul@… » comptent ; « scheme://user:motdepasse@hôte » relève des secrets.
+    regex:
+      /(?<![\p{L}\p{N}_.%+-])(?<!:\/\/[^\s/@]*)[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}{2,}(?![\p{L}\p{N}])/giu,
     classify: () => ({ score: 0.99, reason: "adresse e-mail" }),
   },
   {
@@ -443,7 +471,7 @@ const STRUCTURED_PATTERNS: Pattern[] = [
   {
     type: "IBAN",
     // Casse indifférente (« fr76 3000 … ») : la clé de contrôle écarte les faux positifs.
-    regex: /\b[A-Za-z]{2}\d{2}(?: ?[A-Za-z0-9]{4}){2,7}(?: ?[A-Za-z0-9]{1,4})?\b/g,
+    regex: /\b[A-Za-z]{2}\d{2}(?:[ -]?[A-Za-z0-9]{4}){2,7}(?:[ -]?[A-Za-z0-9]{1,4})?\b/g,
     classify: (value, context) => {
       const valid = validateIban(value);
       if (valid) return { value: valid, score: 0.99, reason: "IBAN (clé de contrôle valide)" };
@@ -453,7 +481,8 @@ const STRUCTURED_PATTERNS: Pattern[] = [
   },
   {
     type: "CREDIT_CARD",
-    regex: /(?<![\d-])\d(?:[ -]?\d){12,18}(?![\d-])/g,
+    // Le point n'est admis qu'entre groupes de quatre : ailleurs, c'est un nombre décimal.
+    regex: /(?<![\d-])(?:\d{4}(?:\.\d{4}){3}|\d(?:[ -]?\d){12,18})(?![\d-])/g,
     classify: (value, context) => {
       const digits = value.replace(/\D/g, "");
       const label = contextOf(context);
@@ -477,10 +506,11 @@ const STRUCTURED_PATTERNS: Pattern[] = [
     // Numéro de sécurité sociale français (NIR), clé optionnelle.
     type: "SSN_FR",
     regex:
-      /(?<![\dA-Z])[12] ?\d{2} ?(?:0[1-9]|1[0-2]|[2-9]\d) ?(?:\d{2}|2[AB]) ?\d{3} ?\d{3}(?: ?\d{2})?(?![\dA-Z])/gi,
+      // Points et tirets seulement s'ils séparent tous les groupes : sinon, c'est un nombre décimal.
+      /(?<![\dA-Z])(?:[12] ?\d{2} ?(?:0[1-9]|1[0-2]|[2-9]\d) ?(?:\d{2}|2[AB]) ?\d{3} ?\d{3}(?: ?\d{2})?|[12]([.-])\d{2}\1(?:0[1-9]|1[0-2]|[2-9]\d)\1(?:\d{2}|2[AB])\1\d{3}\1\d{3}(?:\1\d{2})?)(?![\dA-Z])/gi,
     classify: (value, context) => {
       const label = contextOf(context);
-      const compact = value.replace(/ /g, "");
+      const compact = value.replace(/[ .-]/g, "");
       if (compact.length === 15) {
         if (nirKeyIsValid(compact)) return { score: 0.97, reason: "NIR (clé valide)" };
         return label?.label === "nir" ? { score: 0.8, reason: "NIR annoncé (clé invalide)" } : null;
@@ -532,6 +562,30 @@ const STRUCTURED_PATTERNS: Pattern[] = [
         };
       }
       return { score: 0.9, reason: "adresse IP publique" };
+    },
+  },
+  {
+    // IPv6 publique (2000::/3), complète ou abrégée. Les adresses locales (fe80::, fd00::, ::1) sont ignorées.
+    type: "IP_ADDRESS",
+    regex: /(?<![\w:.])[23][0-9a-f]{3}:(?:[0-9a-f]{0,4}:){1,6}[0-9a-f]{0,4}(?![\w:])/gi,
+    classify: (value) => {
+      const abridged = value.split("::").length - 1;
+      const groups = value.split(":").filter(Boolean).length;
+      return (abridged === 0 && groups === 8) || (abridged === 1 && groups < 8)
+        ? { score: 0.9, reason: "adresse IP publique" }
+        : null;
+    },
+  },
+  {
+    // Découpage inhabituel (« 0612 345 678 », « (06) 12 34 56 78 », « 06/12/34/56/78 ») :
+    // accepté seulement juste après un libellé de téléphone, et si ce n'est pas une date.
+    type: "PHONE",
+    regex: /(?<![\w+])\(?0\d{0,3}\)?(?:[ ./-]?\d{2,4}){2,5}(?![\w/])/g,
+    classify: (value, context) => {
+      const label = labelBefore(context.text, context.start);
+      if (label?.label !== "phone" || !label.adjacent) return null;
+      if (value.replace(/\D/g, "").length !== 10 || /^\d{2}([/.-])\d{2}\1\d{4}/.test(value)) return null;
+      return { score: 0.9, reason: "numéro de téléphone" };
     },
   },
   {
@@ -618,6 +672,20 @@ function labeledIdentifiers(text: string, level: PrivacyLevel, parameters: { sta
  * sont renvoyés pour transparence (revue, métriques), avec `decision: "keep"`.
  */
 export function classifySensitiveData(text: string, options: DetectOptions = {}): SensitiveEntity[] {
+  const normalized = normalizeForDetection(text);
+  return withOriginalSpans(text, normalized, classifyNormalized(normalized.text, options));
+}
+
+/** Rapporte au texte de l'utilisateur les détections faites sur le texte normalisé. */
+function withOriginalSpans(text: string, normalized: NormalizedText, entities: SensitiveEntity[]): SensitiveEntity[] {
+  if (normalized.text === text) return entities;
+  return entities.map((entity) => {
+    const span = normalized.toOriginal(entity.start, entity.end);
+    return { ...entity, ...span, value: text.slice(span.start, span.end) };
+  });
+}
+
+function classifyNormalized(text: string, options: DetectOptions): SensitiveEntity[] {
   const categories = new Set(options.categories ?? ALL_CATEGORIES);
   // Les secrets d'authentification sont toujours recherchés, quelle que soit la configuration.
   categories.add("secrets");
@@ -679,11 +747,14 @@ export function detectSensitiveData(text: string, options: DetectOptions = {}): 
 }
 
 /** Secrets d'authentification seuls, sans tenir compte des réglages : contrôle final avant envoi. */
-export function detectSecrets(text: string): SensitiveEntity[] {
+export function detectSecrets(original: string): SensitiveEntity[] {
+  const normalized = normalizeForDetection(original);
+  const text = normalized.text;
   const found: SensitiveEntity[] = [];
   for (const pattern of SECRET_PATTERNS) collectMatches(text, pattern, "balanced", found);
   const aliasSpans = [...text.matchAll(ALIAS_PATTERN)].map((match) => [match.index, match.index + match[0].length]);
-  return mergeEntities(found.filter((entity) => !aliasSpans.some(([start, end]) => entity.start < end && start < entity.end)));
+  const secrets = mergeEntities(found.filter((entity) => !aliasSpans.some(([start, end]) => entity.start < end && start < entity.end)));
+  return withOriginalSpans(original, normalized, secrets);
 }
 
 function collectMatches(text: string, pattern: Pattern, level: PrivacyLevel, out: SensitiveEntity[]) {
@@ -804,9 +875,9 @@ function ibanIsValid(compact: string): boolean {
 function validateIban(value: string): string | null {
   let candidate = value;
 
-  while (candidate.replace(/ /g, "").length >= 15) {
-    if (ibanIsValid(candidate.replace(/ /g, "").toUpperCase())) return candidate;
-    candidate = candidate.slice(0, -1).trimEnd();
+  while (candidate.replace(/[ -]/g, "").length >= 15) {
+    if (ibanIsValid(candidate.replace(/[ -]/g, "").toUpperCase())) return candidate;
+    candidate = candidate.slice(0, -1).replace(/[ -]+$/, "");
   }
 
   return null;
