@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -20,5 +20,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
-      - run: npm test
+      - name: Tests (engine, AI logic, interceptor, metric objectives)
+        run: npm test
+      - name: Privacy metrics on the held-out set
+        run: npm run eval:privacy -- --set holdout
       - run: npm run build
